@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=45", "wheel", "setuptools_scm[toml]>=6.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "roformer-separation"
+version = "0.1.0"
+description = "Audio source separation using Roformer-based models"
+readme = "README.md"
+requires-python = ">=3.8"
+license = {text = "MIT"}
+authors = [
+    {name = "Roformer Separation Contributors"}
+]
+keywords = ["audio", "source-separation", "music", "roformer", "transformer"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Multimedia :: Sound/Audio :: Analysis",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    "torch>=2.0.0",
+    "numpy",
+    "librosa",
+    "soundfile",
+    "einops",
+    "rotary-embedding-torch",
+    "tqdm",
+    "pyyaml",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "black",
+    "flake8",
+    "mypy",
+]
+
+[project.urls]
+Homepage = "https://github.com/xavriley/roformer-separation"
+Repository = "https://github.com/xavriley/roformer-separation"
+
+[project.scripts]
+roformer-separate = "roformer_separation.cli:main"
+
+[tool.setuptools]
+packages = ["roformer_separation"]
+
+[tool.setuptools.package-data]
+roformer_separation = ["py.typed"]
+

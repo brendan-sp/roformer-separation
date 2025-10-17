@@ -1,0 +1,9 @@
+torch>=2.0.0
+numpy
+librosa
+soundfile
+einops
+rotary-embedding-torch
+tqdm
+pyyaml
+
