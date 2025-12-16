@@ -74,6 +74,9 @@ def demix(config, model: torch.nn.Module, mix: np.ndarray, device: str, model_ty
     batch_size = config.inference.batch_size
     use_amp = getattr(config.training, 'use_amp', True)
 
+    # mps prefers float32
+    mix = mix.astype(np.float32)
+
     with torch.cuda.amp.autocast(enabled=use_amp):
         with torch.inference_mode():
             req_shape = (num_instruments,) + mix.shape
