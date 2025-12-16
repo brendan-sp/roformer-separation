@@ -57,6 +57,8 @@ def demix(config, model: torch.nn.Module, mix: np.ndarray, device: str, model_ty
     Returns:
         Dictionary mapping instrument names to separated audio arrays
     """
+    # mps prefers float32
+    mix = mix.astype(np.float32)
     mix = torch.tensor(mix, dtype=torch.float32)
     
     # mel_band_roformer uses generic mode
@@ -73,9 +75,6 @@ def demix(config, model: torch.nn.Module, mix: np.ndarray, device: str, model_ty
 
     batch_size = config.inference.batch_size
     use_amp = getattr(config.training, 'use_amp', True)
-
-    # mps prefers float32
-    mix = mix.astype(np.float32)
 
     with torch.cuda.amp.autocast(enabled=use_amp):
         with torch.inference_mode():
