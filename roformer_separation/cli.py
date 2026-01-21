@@ -15,7 +15,7 @@ from tqdm.auto import tqdm
 from roformer_separation.download import get_model_paths
 from roformer_separation.config import load_config_from_yaml
 from roformer_separation.model import MelBandRoformer
-from roformer_separation.inference import demix, prefer_target_instrument
+from roformer_separation.inference import demix, prefer_target_instrument, count_model_parameters
 
 
 def parse_args():
@@ -210,66 +210,129 @@ def process_audio_files(model, config, audio_files: list, store_dir: str, device
     sample_rate = getattr(config.audio, 'sample_rate', 44100)
     instruments = prefer_target_instrument(config)[:]
     
-    print(f"Processing {len(audio_files)} file(s)")
+    total_files = len(audio_files)
+    print(f"Processing {total_files} file(s)")
     print(f"Target instruments: {instruments}")
     print(f"Output directory: {store_dir}")
     
-    for path in tqdm(audio_files, desc="Processing files"):
-        print(f"\nProcessing: {Path(path).name}")
+    # Track processing statistics
+    successful_files = []
+    failed_files = []
+    processing_times = []
+    
+    for idx, path in enumerate(audio_files, 1):
+        if total_files > 1:
+            print("\n" + "=" * 60)
+            print(f"Processing file {idx}/{total_files}: {Path(path).name}")
+            print("=" * 60)
+        else:
+            print(f"\nProcessing: {Path(path).name}")
+        
+        file_start_time = time.time()
         
         try:
             # Load audio
             mix, sr = librosa.load(path, sr=sample_rate, mono=False)
         except Exception as e:
+            file_elapsed = time.time() - file_start_time
             print(f'Error loading {path}: {e}')
+            print(f"⏱️  Time before failure: {file_elapsed:.2f} seconds")
+            failed_files.append(path)
             continue
         
-        # Handle mono audio
-        if len(mix.shape) == 1:
-            mix = np.expand_dims(mix, axis=0)
-            if getattr(config.audio, 'num_channels', 2) == 2:
-                print('Converting mono to stereo...')
-                mix = np.concatenate([mix, mix], axis=0)
-        
-        mix_orig = mix.copy()
-        
-        # Separate
-        waveforms = demix(config, model, mix, device, model_type='mel_band_roformer', pbar=True)
-        
-        # Apply TTA if requested
-        if use_tta:
-            from roformer_separation.inference import apply_tta
-            print("Applying test-time augmentation...")
-            waveforms = apply_tta(config, model, mix, waveforms, device, 'mel_band_roformer')
-        
-        # Extract instrumental if requested
-        if extract_instrumental:
-            instr = 'vocals' if 'vocals' in [i.lower() for i in instruments] else instruments[0]
-            # Find the correct key (case-insensitive)
-            instr_key = None
-            for k in waveforms.keys():
-                if k.lower() == instr.lower():
-                    instr_key = k
-                    break
-            if instr_key:
-                waveforms['instrumental'] = mix_orig - waveforms[instr_key]
-                if 'instrumental' not in instruments:
-                    instruments.append('instrumental')
-        
-        # Save outputs
-        file_name = Path(path).stem
-        output_dir = Path(store_dir) / file_name
-        output_dir.mkdir(parents=True, exist_ok=True)
-        
-        for instr_name, audio_data in waveforms.items():
-            # Determine output format
-            codec = output_format
-            subtype = 'PCM_16' if output_format == 'flac' else 'FLOAT'
+        try:
+            # Handle mono audio
+            if len(mix.shape) == 1:
+                mix = np.expand_dims(mix, axis=0)
+                if getattr(config.audio, 'num_channels', 2) == 2:
+                    print('Converting mono to stereo...')
+                    mix = np.concatenate([mix, mix], axis=0)
             
-            output_path = output_dir / f"{instr_name}.{codec}"
-            sf.write(str(output_path), audio_data.T, sample_rate, subtype=subtype)
+            mix_orig = mix.copy()
+            
+            # Separate
+            waveforms = demix(config, model, mix, device, model_type='mel_band_roformer', pbar=True)
+            
+            # Apply TTA if requested
+            if use_tta:
+                from roformer_separation.inference import apply_tta
+                print("Applying test-time augmentation...")
+                waveforms = apply_tta(config, model, mix, waveforms, device, 'mel_band_roformer')
+            
+            # Extract instrumental if requested
+            if extract_instrumental:
+                instr = 'vocals' if 'vocals' in [i.lower() for i in instruments] else instruments[0]
+                # Find the correct key (case-insensitive)
+                instr_key = None
+                for k in waveforms.keys():
+                    if k.lower() == instr.lower():
+                        instr_key = k
+                        break
+                if instr_key:
+                    waveforms['instrumental'] = mix_orig - waveforms[instr_key]
+                    if 'instrumental' not in instruments:
+                        instruments.append('instrumental')
+            
+            # Save outputs
+            file_name = Path(path).stem
+            output_dir = Path(store_dir) / file_name
+            output_dir.mkdir(parents=True, exist_ok=True)
+            
+            for instr_name, audio_data in waveforms.items():
+                # Determine output format
+                codec = output_format
+                subtype = 'PCM_16' if output_format == 'flac' else 'FLOAT'
+                
+                output_path = output_dir / f"{instr_name}.{codec}"
+                sf.write(str(output_path), audio_data.T, sample_rate, subtype=subtype)
+            
+            # Track successful processing
+            file_elapsed = time.time() - file_start_time
+            processing_times.append(file_elapsed)
+            successful_files.append(path)
+            
+            # Print timing for this file
+            print("")
+            print(f"{'='*60}")
+            print(f"✅ Successfully processed: {Path(path).name}")
+            print(f"   Saved to: {output_dir}")
+            print(f"⏱️  File processing time: {file_elapsed:.2f} seconds ({file_elapsed/60:.2f} minutes)")
+            print(f"{'='*60}")
+            
+        except Exception as e:
+            file_elapsed = time.time() - file_start_time
+            failed_files.append(path)
+            print("")
+            print(f"{'='*60}")
+            print(f"❌ Failed to process: {Path(path).name}")
+            print(f"Error: {str(e)}")
+            print(f"⏱️  Time before failure: {file_elapsed:.2f} seconds ({file_elapsed/60:.2f} minutes)")
+            print(f"{'='*60}")
+            continue
+    
+    # Display summary statistics
+    if total_files > 1:
+        print("\n" + "=" * 70)
+        print("BATCH PROCESSING SUMMARY")
+        print("=" * 70)
+        print(f"✅ Successfully processed: {len(successful_files)} files")
+        print(f"❌ Failed: {len(failed_files)} files")
         
-        print(f"Saved to: {output_dir}")
+        if failed_files:
+            print("\nFailed files:")
+            for failed_file in failed_files:
+                print(f"  - {Path(failed_file).name}")
+        
+        if processing_times:
+            avg_time = sum(processing_times) / len(processing_times)
+            min_time = min(processing_times)
+            max_time = max(processing_times)
+            print(f"\n⏱️  Average time per file: {avg_time:.2f} seconds ({avg_time/60:.2f} minutes)")
+            print(f"⏱️  Fastest: {min_time:.2f} seconds ({min_time/60:.2f} minutes)")
+            print(f"⏱️  Slowest: {max_time:.2f} seconds ({max_time/60:.2f} minutes)")
+        print("=" * 70)
+    
+    return len(failed_files) == 0
 
 
 def main():
@@ -298,11 +361,14 @@ def main():
     model, config = load_model_and_config(str(checkpoint_path), str(config_path), device)
     print("Model loaded successfully")
     
+    # Count and display model parameters
+    count_model_parameters(model)
+    
     # Get audio files
     audio_files = get_audio_files(args.input_folder)
     
     # Process audio files
-    process_audio_files(
+    success = process_audio_files(
         model, 
         config, 
         audio_files, 
@@ -314,7 +380,12 @@ def main():
     )
     
     elapsed = time.time() - start_time
-    print(f"\n✓ Complete! Elapsed time: {elapsed:.2f} seconds")
+    print(f"\n🎉 TOTAL TIME: {elapsed:.2f} seconds ({elapsed/60:.2f} minutes)")
+    print("=" * 70 if len(audio_files) > 1 else "=" * 60)
+    
+    if not success:
+        import sys
+        sys.exit(1)
 
 
 if __name__ == "__main__":

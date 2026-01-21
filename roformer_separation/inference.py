@@ -8,6 +8,39 @@ from tqdm.auto import tqdm
 
 
 # -----------------------------
+# Model utility functions
+# -----------------------------
+def count_model_parameters(model: torch.nn.Module) -> dict:
+    """Count and display model parameters.
+    
+    Args:
+        model: PyTorch model
+        
+    Returns:
+        Dictionary with parameter counts
+    """
+    total_params = sum(p.numel() for p in model.parameters())
+    trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    non_trainable = total_params - trainable_params
+    
+    print("\n" + "=" * 60)
+    print("ROFORMER MODEL STATISTICS")
+    print("=" * 60)
+    print(f"Total parameters:      {total_params:>15,}")
+    print(f"Trainable parameters:  {trainable_params:>15,}")
+    print(f"Non-trainable params:  {non_trainable:>15,}")
+    print(f"Model size (float32):  {total_params * 4 / (1024**2):>12.2f} MB")
+    print(f"Model size (float16):  {total_params * 2 / (1024**2):>12.2f} MB")
+    print("=" * 60 + "\n")
+    
+    return {
+        'total': total_params,
+        'trainable': trainable_params,
+        'non_trainable': non_trainable
+    }
+
+
+# -----------------------------
 # Audio utility functions
 # -----------------------------
 def normalize_audio(audio: np.ndarray):

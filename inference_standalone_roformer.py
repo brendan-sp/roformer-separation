@@ -1029,62 +1029,126 @@ def run_folder(model, args, config, device, verbose: bool = False):
     instruments = prefer_target_instrument(config)[:]
     os.makedirs(args.store_dir, exist_ok=True)
 
+    total_files = len(mixture_paths)
+    
     if not verbose:
         mixture_paths = tqdm(mixture_paths, desc="Total progress")
 
     detailed_pbar = not getattr(args, 'disable_detailed_pbar', False)
 
-    for path in mixture_paths:
-        print(f"Processing track: {path}")
+    # Track processing statistics
+    successful_files = []
+    failed_files = []
+    processing_times = []
+
+    for idx, path in enumerate(mixture_paths, 1):
+        if total_files > 1:
+            print("\n" + "=" * 60)
+            print(f"Processing file {idx}/{total_files}: {os.path.basename(path)}")
+            print("=" * 60)
+        else:
+            print(f"Processing track: {path}")
+        
+        file_start_time = time.time()
+        
         try:
             mix, sr = librosa.load(path, sr=sample_rate, mono=False)
         except Exception as e:
             print(f'Cannot read track: {format(path)}')
             print(f'Error message: {str(e)}')
+            failed_files.append(path)
             continue
 
-        if len(mix.shape) == 1:
-            mix = np.expand_dims(mix, axis=0)
-            if getattr(config.audio, 'num_channels', 2) == 2:
-                print(f'Convert mono track to stereo...')
-                mix = np.concatenate([mix, mix], axis=0)
+        try:
+            if len(mix.shape) == 1:
+                mix = np.expand_dims(mix, axis=0)
+                if getattr(config.audio, 'num_channels', 2) == 2:
+                    print(f'Convert mono track to stereo...')
+                    mix = np.concatenate([mix, mix], axis=0)
 
-        mix_orig = mix.copy()
-        if getattr(config.inference, 'normalize', False):
-            mix, norm_params = normalize_audio(mix)
-        else:
-            norm_params = None
+            mix_orig = mix.copy()
+            if getattr(config.inference, 'normalize', False):
+                mix, norm_params = normalize_audio(mix)
+            else:
+                norm_params = None
 
-        waveforms_orig = demix(config, model, mix, device, model_type=args.model_type, pbar=detailed_pbar)
+            waveforms_orig = demix(config, model, mix, device, model_type=args.model_type, pbar=detailed_pbar)
 
-        if getattr(args, 'use_tta', False):
-            waveforms_orig = apply_tta(config, model, mix, waveforms_orig, device, args.model_type)
+            if getattr(args, 'use_tta', False):
+                waveforms_orig = apply_tta(config, model, mix, waveforms_orig, device, args.model_type)
 
-        if getattr(args, 'extract_instrumental', False):
-            instr = 'vocals' if 'vocals' in instruments else instruments[0]
-            waveforms_orig['instrumental'] = mix_orig - waveforms_orig[instr]
-            if 'instrumental' not in instruments:
-                instruments.append('instrumental')
+            if getattr(args, 'extract_instrumental', False):
+                instr = 'vocals' if 'vocals' in instruments else instruments[0]
+                waveforms_orig['instrumental'] = mix_orig - waveforms_orig[instr]
+                if 'instrumental' not in instruments:
+                    instruments.append('instrumental')
 
-        file_name = os.path.splitext(os.path.basename(path))[0]
-        output_dir = os.path.join(args.store_dir, file_name)
-        os.makedirs(output_dir, exist_ok=True)
+            file_name = os.path.splitext(os.path.basename(path))[0]
+            output_dir = os.path.join(args.store_dir, file_name)
+            os.makedirs(output_dir, exist_ok=True)
 
-        for instr in instruments:
-            estimates = waveforms_orig[instr]
-            if getattr(config.inference, 'normalize', False) and norm_params is not None:
-                estimates = denormalize_audio(estimates, norm_params)
+            for instr in instruments:
+                estimates = waveforms_orig[instr]
+                if getattr(config.inference, 'normalize', False) and norm_params is not None:
+                    estimates = denormalize_audio(estimates, norm_params)
 
-            codec = 'flac' if getattr(args, 'flac_file', False) else 'wav'
-            subtype = 'PCM_16' if getattr(args, 'flac_file', False) and args.pcm_type == 'PCM_16' else 'FLOAT'
+                codec = 'flac' if getattr(args, 'flac_file', False) else 'wav'
+                subtype = 'PCM_16' if getattr(args, 'flac_file', False) and args.pcm_type == 'PCM_16' else 'FLOAT'
 
-            output_path = os.path.join(output_dir, f"{instr}.{codec}")
-            sf.write(output_path, estimates.T, sr, subtype=subtype)
-            if getattr(args, 'draw_spectro', 0) > 0:
-                output_img_path = os.path.join(output_dir, f"{instr}.jpg")
-                draw_spectrogram(estimates.T, sr, args.draw_spectro, output_img_path)
+                output_path = os.path.join(output_dir, f"{instr}.{codec}")
+                sf.write(output_path, estimates.T, sr, subtype=subtype)
+                if getattr(args, 'draw_spectro', 0) > 0:
+                    output_img_path = os.path.join(output_dir, f"{instr}.jpg")
+                    draw_spectrogram(estimates.T, sr, args.draw_spectro, output_img_path)
+            
+            # Track and display per-file timing
+            file_elapsed = time.time() - file_start_time
+            processing_times.append(file_elapsed)
+            successful_files.append(path)
+            
+            # Print timing for this file
+            print("")  # Empty line for visibility
+            print(f"{'='*60}")
+            print(f"✅ Successfully processed: {os.path.basename(path)}")
+            print(f"⏱️  File processing time: {file_elapsed:.2f} seconds ({file_elapsed/60:.2f} minutes)")
+            print(f"{'='*60}")
+            
+        except Exception as e:
+            file_elapsed = time.time() - file_start_time
+            failed_files.append(path)
+            print("")
+            print(f"{'='*60}")
+            print(f"❌ Failed to process: {os.path.basename(path)}")
+            print(f"Error: {str(e)}")
+            print(f"⏱️  Time before failure: {file_elapsed:.2f} seconds ({file_elapsed/60:.2f} minutes)")
+            print(f"{'='*60}")
+            continue
 
-    print(f"Elapsed time: {time.time() - start_time:.2f} seconds.")
+    # Display summary statistics
+    total_elapsed = time.time() - start_time
+    
+    if total_files > 1:
+        print("\n" + "=" * 70)
+        print("BATCH PROCESSING SUMMARY")
+        print("=" * 70)
+        print(f"✅ Successfully processed: {len(successful_files)} files")
+        print(f"❌ Failed: {len(failed_files)} files")
+        
+        if failed_files:
+            print("\nFailed files:")
+            for failed_file in failed_files:
+                print(f"  - {os.path.basename(failed_file)}")
+        
+        if processing_times:
+            avg_time = sum(processing_times) / len(processing_times)
+            min_time = min(processing_times)
+            max_time = max(processing_times)
+            print(f"\n⏱️  Average time per file: {avg_time:.2f} seconds ({avg_time/60:.2f} minutes)")
+            print(f"⏱️  Fastest: {min_time:.2f} seconds ({min_time/60:.2f} minutes)")
+            print(f"⏱️  Slowest: {max_time:.2f} seconds ({max_time/60:.2f} minutes)")
+    
+    print(f"\n🎉 TOTAL TIME: {total_elapsed:.2f} seconds ({total_elapsed/60:.2f} minutes)")
+    print("=" * 70 if total_files > 1 else "=" * 60)
 
 
 def main():
